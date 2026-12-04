@@ -78,16 +78,18 @@ FORECAST_MODE=selected \
 FORECAST_LOCATIONS="12375;Home:52.23,21.01" \
 ./imgw-openmeteo-proxy
 
-# Or using a YAML config file:
+# Or using a YAML config file (./config.yaml in the working directory is auto-loaded if CONFIG_FILE is unset):
 cp config.example.yaml config.yaml
-CONFIG_FILE=./config.yaml ./imgw-openmeteo-proxy
+./imgw-openmeteo-proxy
+# Or specify a custom path explicitly:
+CONFIG_FILE=/path/to/config.yaml ./imgw-openmeteo-proxy
 ```
 
 ---
 
 ## Configuration
 
-All settings can be configured via `CONFIG_FILE` (YAML) or environment variables (env vars take precedence):
+All settings can be configured via `CONFIG_FILE` (YAML; defaults to `./config.yaml` in the current working directory if present and `CONFIG_FILE` is unset) or environment variables (non-empty env vars take precedence):
 
 | Environment Variable | Default | Description |
 |---|---|---|

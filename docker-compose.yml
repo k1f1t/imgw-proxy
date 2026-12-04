@@ -15,7 +15,10 @@ services:
       API_MODE: "${API_MODE:-both}"
       # Optional comma-separated API keys for Pirate Weather /forecast/{apikey}/{location}
       # (empty accepts any non-empty key; Open-Meteo /v1/* has no API key auth).
+      # Empty values do not override pirateweather_api_key from a mounted config.yaml.
       PIRATEWEATHER_API_KEY: "${PIRATEWEATHER_API_KEY:-}"
+      # To use a YAML config file instead, mount it below and optionally set:
+      # CONFIG_FILE: "/data/config.yaml"
 
       # Polling intervals (balanced defaults)
       SYNOP_POLL_INTERVAL: "20m"
@@ -36,6 +39,8 @@ services:
       RETENTION_DAYS: "90"
     volumes:
       - imgw_data:/data
+      # Optional: mount a local config.yaml (WORKDIR is /data, so /data/config.yaml is also auto-loaded)
+      # - ./config.yaml:/data/config.yaml:ro
 
 volumes:
   imgw_data:

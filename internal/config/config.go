@@ -1,8 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"crypto/subtle"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -139,17 +142,29 @@ func (c Config) AllowOnDemandForecasts() bool {
 	return c.ForecastMode == ForecastModeAll
 }
 
-// Load reads defaults, optional YAML config file (CONFIG_FILE), and environment overrides.
+// Load reads defaults, optional YAML config file (CONFIG_FILE, or ./config.yaml if present),
+// and environment overrides.
 func Load() (Config, error) {
 	cfg := Default()
 
-	if path := strings.TrimSpace(os.Getenv("CONFIG_FILE")); path != "" {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return cfg, fmt.Errorf("read config file %q: %w", path, err)
+	configPath := strings.TrimSpace(os.Getenv("CONFIG_FILE"))
+	if configPath == "" {
+		if _, err := os.Stat("config.yaml"); err == nil {
+			configPath = "config.yaml"
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return cfg, fmt.Errorf("stat config file %q: %w", "config.yaml", err)
 		}
-		if err := yaml.Unmarshal(raw, &cfg); err != nil {
-			return cfg, fmt.Errorf("parse config file %q: %w", path, err)
+	}
+
+	if configPath != "" {
+		raw, err := os.ReadFile(configPath)
+		if err != nil {
+			return cfg, fmt.Errorf("read config file %q: %w", configPath, err)
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(raw))
+		dec.KnownFields(true)
+		if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+			return cfg, fmt.Errorf("parse config file %q: %w", configPath, err)
 		}
 	}
 
@@ -165,6 +180,9 @@ func Load() (Config, error) {
 }
 
 func applyEnv(cfg *Config) error {
+	if v, ok := os.LookupEnv("API_KEY"); ok && strings.TrimSpace(v) != "" {
+		return errors.New("API_KEY is no longer supported (Open-Meteo does not use API keys); set PIRATEWEATHER_API_KEY instead")
+	}
 	if v, ok := os.LookupEnv("LISTEN_ADDR"); ok && strings.TrimSpace(v) != "" {
 		cfg.ListenAddr = strings.TrimSpace(v)
 	}
@@ -174,7 +192,7 @@ func applyEnv(cfg *Config) error {
 	if v, ok := os.LookupEnv("API_MODE"); ok && strings.TrimSpace(v) != "" {
 		cfg.APIMode = strings.ToLower(strings.TrimSpace(v))
 	}
-	if v, ok := os.LookupEnv("PIRATEWEATHER_API_KEY"); ok {
+	if v, ok := os.LookupEnv("PIRATEWEATHER_API_KEY"); ok && strings.TrimSpace(v) != "" {
 		cfg.PirateWeatherAPIKey = strings.TrimSpace(v)
 	}
 	if v, ok := os.LookupEnv("LOG_LEVEL"); ok && strings.TrimSpace(v) != "" {
@@ -297,6 +315,9 @@ func ParseLocationsEnv(raw string) ([]LocationConfig, error) {
 func (c Config) Validate() error {
 	if c.APIMode != APIModeBoth && c.APIMode != APIModeOpenMeteo && c.APIMode != APIModePirateWeather {
 		return fmt.Errorf("api_mode must be %q, %q, or %q, got %q", APIModeBoth, APIModeOpenMeteo, APIModePirateWeather, c.APIMode)
+	}
+	if strings.TrimSpace(c.PirateWeatherAPIKey) != "" && len(c.PirateWeatherAPIKeys()) == 0 {
+		return fmt.Errorf("pirateweather_api_key contains no valid keys (%q)", c.PirateWeatherAPIKey)
 	}
 	if c.ForecastMode != ForecastModeAll && c.ForecastMode != ForecastModeSelected {
 		return fmt.Errorf("forecast_mode must be %q or %q, got %q", ForecastModeAll, ForecastModeSelected, c.ForecastMode)

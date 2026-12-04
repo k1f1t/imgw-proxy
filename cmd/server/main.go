@@ -38,6 +38,9 @@ func main() {
 		"allow_ondemand_forecasts", cfg.AllowOnDemandForecasts(),
 		"retention_days", cfg.RetentionDays,
 	)
+	if cfg.PirateWeatherEnabled() && len(cfg.PirateWeatherAPIKeys()) == 0 {
+		logger.Warn("Pirate Weather API key is not configured (PIRATEWEATHER_API_KEY is empty); any non-empty key in the URL or apikey header will be accepted")
+	}
 	logger.Info("IMGW-PIB attribution", "notice", api.AttributionSourcePL)
 
 	st, err := store.Open(cfg.DBPath)
