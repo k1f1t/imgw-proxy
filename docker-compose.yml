@@ -4,15 +4,18 @@ services:
     container_name: imgw-openmeteo-proxy
     restart: unless-stopped
     # Bind to loopback by default so the proxy is NOT exposed publicly.
-    # Change to "0.0.0.0:8080:8080" only on a private LAN/VPN with API_KEY enabled.
+    # Change to "0.0.0.0:8080:8080" only on a private LAN/VPN.
     ports:
       - "127.0.0.1:8080:8080"
     environment:
       LISTEN_ADDR: "0.0.0.0:8080"
       DB_PATH: "/data/imgw.db"
       LOG_LEVEL: "info"
-      # Optional: set a strong key to protect all /v1/* endpoints.
-      API_KEY: "${API_KEY:-}"
+      # Forecast API mode: "both" (default), "openmeteo", or "pirateweather"
+      API_MODE: "${API_MODE:-both}"
+      # Optional comma-separated API keys for Pirate Weather /forecast/{apikey}/{location}
+      # (empty accepts any non-empty key; Open-Meteo /v1/* has no API key auth).
+      PIRATEWEATHER_API_KEY: "${PIRATEWEATHER_API_KEY:-}"
 
       # Polling intervals (balanced defaults)
       SYNOP_POLL_INTERVAL: "20m"

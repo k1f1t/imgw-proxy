@@ -1,0 +1,120 @@
+
+
+	
+	<div class="row mt-5">
+		<div class="col">
+        	<div class="alert alert-warning" role="alert">
+            <p>Korzystanie z Serwisu oznacza zgodę Użytkownika na przestrzeganie postanowień <a target="_blank" href="regulations">Regulaminu</a>, dlatego też każdy Użytkownik zobowiązany jest do zapoznania się z treścią <a target="_blank" href="regulations">Regulaminu</a> przed rozpoczęciem korzystania z Serwisu.</p>
+          </div>
+		</div>
+	</div>
+
+	<div class="row mb-5">
+		<div class="col">
+		<div class="alert alert-warning" role="alert">
+		<p>W związku ze zmianami w serwisie dostęp do dotychczasowych danych plikowych możliwy jest poniżej</p>
+			<button class="btn btn-primary" type="button" data-toggle="collapse" data-target="#collapseExample" aria-expanded="false" aria-controls="collapseExample">
+				Dane historyczne
+			</button>
+			<div class="collapse mt-5 mb-5" id="collapseExample">
+				<div class="card card-body">
+
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: OSTRZEŻENIA -->
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+									<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: DANE ARCHIWALNE -->
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+					
+					<h3 class="mt-5" id="dane-archiwalne">Dane archiwalne</h3>
+					
+
+					<h5 id="ostrzezenia-archiwalne">Ostrzeżenia archiwalne</h5>
+					<p>Archiwalne ostrzeżenia dostępne są w miesięcznych zestawieniach w  skompresowanych plikach (zip) pod adresami: </p>
+					
+					dla ostrzeżeń meteorologicznych:
+					<code><a target="_blank" href="http://danepubliczne.imgw.pl/data/arch/ost_meteo/">https://danepubliczne.imgw.pl/data/arch/ost_meteo</a></code>
+					
+					dla ostrzeżeń hydrologicznych:
+					<code><a target="_blank" href="http://danepubliczne.imgw.pl/data/arch/ost_hydro/">https://danepubliczne.imgw.pl/data/arch/ost_hydro</a></code>
+					
+					<h5 id="dane-pomiarowo-obserwacyjne">Dane pomiarowo obserwacyjne</h5>
+					<p>Dane Pomiarowo obserwacyjne dostępne są pod adresem:</p>
+					<code><a target="_blank" href="http://danepubliczne.imgw.pl/data/dane_pomiarowo_obserwacyjne/">https://danepubliczne.imgw.pl/data/dane_pomiarowo_obserwacyjne/</a></code>
+
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+				<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+					
+				</div>
+			</div>
+			</div>
+		</div>
+	</div>
+	<div class="row mt-5 mb-5">
+		<div class="col">
+		
+			<p>Interfejs API danepubliczne.imgw.pl umożliwia dostęp do danych gromadzonych przez Instytut Meteorologii i Gospodarki Wodnej Państwowy Instytut Badawczy.</p>
+			
+			<h2 class="mt-5" id="dane-synoptyczne">Dane synoptyczne</h2>
+			
+			<p>Aby pobrać aktualne dane ze stacji synoptycznych (w formacie JSON) należy użyć adresu:</p>
+			
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/synop/" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/synop</code>
+			
+			<p>Możliwe jest także pozyskanie danych w formatach xml, csv, html w tym celu należy do adresu dodać <em><mark>/format/{wybrany format}</mark></em> np.:</p>
+			
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/synop/format/html" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/synop/format/html</code>
+			
+			<p>Aby uzyskać dane jedynie dla wybranej stacji należy w adresie podać parametr id stacji lub jej nazwę (pisaną bez polskich znaków diakrytycznych) np.:</p>
+			
+			<p>dla parametru id:</p>
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/synop/id/12500" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/synop/id/12500</code>
+			<p>dla nazwy stacji (parametr station):</p>
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/synop/station/jeleniagora" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/synop/station/jeleniagora</code>
+			
+			<p>dla wybranych konkretnych stacji również istnieje możliwość zmiany formatu danych np.:</p>
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/synop/id/12105/format/xml" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/synop/id/12105/format/xml</code>
+			
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: DANE HYDROLOGICZNE -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+			
+			<h2 class="mt-5" id="dane-hydrologiczne">Dane hydrologiczne</h2>
+			
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/hydro" onclick="newindow(this.id)">http://danepubliczne.imgw.pl/api/data/hydro/</code>
+			
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: DANE METEOROLOGICZNE -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+			
+			<h2 class="mt-5" id="dane-hydrologiczne">Dane meteorologiczne</h2>
+			
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/meteo/" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/meteo/</code>
+
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: OSTRZEŻENIA -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+
+			<h2 class="mt-5" id="dane-hydrologiczne">Ostrzeżenia</h2>
+			
+			<h5 class="mt-3">Ostrzeżenia meteorologiczne</h5>
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/warningsmeteo" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/warningsmeteo</code>
+
+			<h5 class="mt-3">Ostrzeżenia hydrologiczne</h5>
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/warningshydro" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/warningshydro</code>
+			
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: DANE PLIKOWE -->
+			<!-- :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: -->
+			
+			<h2 class="mt-5" id="dane-hydrologiczne">Zasoby plikowe</h2>
+
+			<p>Część zasobów plikowych udostępnionych w zakładce <a href="https://danepubliczne.imgw.pl/pl/datastore">Dane plikowe</a> dostępna jest także poprzez API</p>
+			<p>Lista dostępnych produktów znajduje się pod adresem:</p>
+			<code class="mb-4 p-3" id="https://danepubliczne.imgw.pl/api/data/product" onclick="newindow(this.id)">https://danepubliczne.imgw.pl/api/data/product</code>
+
+			
+		</div>
+	</div>
+

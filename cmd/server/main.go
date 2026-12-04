@@ -30,10 +30,13 @@ func main() {
 	logger.Info("starting imgw-openmeteo-proxy (self-hosted)",
 		"listen_addr", cfg.ListenAddr,
 		"db_path", cfg.DBPath,
+		"api_mode", cfg.APIMode,
+		"openmeteo_enabled", cfg.OpenMeteoEnabled(),
+		"pirateweather_enabled", cfg.PirateWeatherEnabled(),
+		"pirateweather_auth_configured", len(cfg.PirateWeatherAPIKeys()) > 0,
 		"forecast_mode", cfg.ForecastMode,
 		"allow_ondemand_forecasts", cfg.AllowOnDemandForecasts(),
 		"retention_days", cfg.RetentionDays,
-		"auth_enabled", cfg.APIKey != "",
 	)
 	logger.Info("IMGW-PIB attribution", "notice", api.AttributionSourcePL)
 

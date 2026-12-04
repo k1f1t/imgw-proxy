@@ -37,12 +37,92 @@ func ApparentTemperatureC(tempC, relHumidityPct, windSpeedMS float64) float64 {
 	return tempC + 0.33*e - 0.70*ws - 4.00
 }
 
+// DewPointC computes dew point temperature in °C from air temperature (°C) and
+// relative humidity (%) using the Magnus-Tetens approximation.
+func DewPointC(tempC, rh float64) float64 {
+	if rh <= 0 {
+		rh = 1
+	}
+	if rh > 100 {
+		rh = 100
+	}
+	const a, b = 17.27, 237.7
+	gamma := (a*tempC)/(b+tempC) + math.Log(rh/100.0)
+	return (b * gamma) / (a - gamma)
+}
+
+// MoonPhase returns the approximate lunar phase fraction in [0.0, 1.0) at timestamp t,
+// where 0.0 = New Moon, 0.25 = First Quarter, 0.5 = Full Moon, and 0.75 = Last Quarter.
+func MoonPhase(t time.Time) float64 {
+	const (
+		synodicMonthDays = 29.530588853
+		refNewMoonJD     = 2451550.259722222 // 2000-01-06 18:14:00 UTC
+	)
+	jd := julianDay(t.UTC())
+	phase := math.Mod((jd-refNewMoonJD)/synodicMonthDays, 1.0)
+	if phase < 0 {
+		phase += 1.0
+	}
+	return phase
+}
+
 // SunriseSunset computes approximate UTC sunrise and sunset times for the given calendar date
 // and WGS84 coordinates using standard NOAA solar equations.
 // Returns (sunrise, sunset, ok). ok is false during polar day/night (not applicable in Poland).
 func SunriseSunset(year int, month time.Month, day int, lat, lon float64) (time.Time, time.Time, bool) {
+	return solarEventTimes(year, month, day, lat, lon, 90.833)
+}
+
+// DawnDusk computes approximate UTC civil twilight dawn and dusk times (solar zenith 96°)
+// for the given calendar date and WGS84 coordinates.
+func DawnDusk(year int, month time.Month, day int, lat, lon float64) (time.Time, time.Time, bool) {
+	return solarEventTimes(year, month, day, lat, lon, 96.0)
+}
+
+func solarEventTimes(year int, month time.Month, day int, lat, lon, zenithDeg float64) (time.Time, time.Time, bool) {
 	noonUTC := time.Date(year, month, day, 12, 0, 0, 0, time.UTC)
-	jd := julianDay(noonUTC)
+	declin, eqOfTime := solarDeclinationAndEqTime(noonUTC)
+
+	cosHA := (math.Cos(degToRad(zenithDeg)) / (math.Cos(degToRad(lat)) * math.Cos(degToRad(declin)))) -
+		math.Tan(degToRad(lat))*math.Tan(degToRad(declin))
+	if cosHA > 1.0 || cosHA < -1.0 {
+		return time.Time{}, time.Time{}, false
+	}
+
+	haDeg := radToDeg(math.Acos(cosHA))
+	solarNoonMin := 720.0 - 4.0*lon - eqOfTime
+	startMin := solarNoonMin - haDeg*4.0
+	endMin := solarNoonMin + haDeg*4.0
+
+	dayStart := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	start := dayStart.Add(time.Duration(math.Round(startMin*60)) * time.Second)
+	end := dayStart.Add(time.Duration(math.Round(endMin*60)) * time.Second)
+	return start, end, true
+}
+
+// SolarElevationDeg returns the approximate solar elevation angle in degrees above the horizon
+// at timestamp t for WGS84 coordinates (lat, lon). Negative values indicate night.
+func SolarElevationDeg(t time.Time, lat, lon float64) float64 {
+	utc := t.UTC()
+	declin, eqOfTime := solarDeclinationAndEqTime(utc)
+	utcMinutes := float64(utc.Hour()*60+utc.Minute()) + float64(utc.Second())/60.0
+	trueSolarTime := math.Mod(utcMinutes+eqOfTime+4.0*lon+1440.0, 1440.0)
+	hourAngleDeg := trueSolarTime/4.0 - 180.0
+
+	latRad := degToRad(lat)
+	declRad := degToRad(declin)
+	haRad := degToRad(hourAngleDeg)
+	sinElev := math.Sin(latRad)*math.Sin(declRad) + math.Cos(latRad)*math.Cos(declRad)*math.Cos(haRad)
+	if sinElev > 1 {
+		sinElev = 1
+	} else if sinElev < -1 {
+		sinElev = -1
+	}
+	return radToDeg(math.Asin(sinElev))
+}
+
+func solarDeclinationAndEqTime(t time.Time) (sunDeclinDeg, eqOfTimeMin float64) {
+	jd := julianDay(t)
 	jc := (jd - 2451545.0) / 36525.0
 
 	geomMeanLongSun := math.Mod(280.46646+jc*(36000.76983+jc*0.0003032), 360.0)
@@ -62,32 +142,17 @@ func SunriseSunset(year int, month time.Month, day int, lat, lon float64) (time.
 	meanObliqEcliptic := 23.0 + (26.0+((21.448-jc*(46.815+jc*(0.00059-jc*0.001813)))/60.0))/60.0
 	obliqCorr := meanObliqEcliptic + 0.00256*math.Cos(degToRad(125.04-1934.136*jc))
 
-	sunDeclin := radToDeg(math.Asin(math.Sin(degToRad(obliqCorr)) * math.Sin(degToRad(sunAppLong))))
+	sunDeclinDeg = radToDeg(math.Asin(math.Sin(degToRad(obliqCorr)) * math.Sin(degToRad(sunAppLong))))
 
 	varY := math.Tan(degToRad(obliqCorr/2.0)) * math.Tan(degToRad(obliqCorr/2.0))
-	eqOfTime := 4.0 * radToDeg(
+	eqOfTimeMin = 4.0 * radToDeg(
 		varY*math.Sin(2.0*degToRad(geomMeanLongSun))-
 			2.0*eccentEarthOrbit*math.Sin(degToRad(geomMeanAnomSun))+
 			4.0*eccentEarthOrbit*varY*math.Sin(degToRad(geomMeanAnomSun))*math.Cos(2.0*degToRad(geomMeanLongSun))-
 			0.5*varY*varY*math.Sin(4.0*degToRad(geomMeanLongSun))-
 			1.25*eccentEarthOrbit*eccentEarthOrbit*math.Sin(2.0*degToRad(geomMeanAnomSun)),
 	)
-
-	cosHA := (math.Cos(degToRad(90.833)) / (math.Cos(degToRad(lat)) * math.Cos(degToRad(sunDeclin)))) -
-		math.Tan(degToRad(lat))*math.Tan(degToRad(sunDeclin))
-	if cosHA > 1.0 || cosHA < -1.0 {
-		return time.Time{}, time.Time{}, false
-	}
-
-	haDeg := radToDeg(math.Acos(cosHA))
-	solarNoonMin := 720.0 - 4.0*lon - eqOfTime
-	sunriseMin := solarNoonMin - haDeg*4.0
-	sunsetMin := solarNoonMin + haDeg*4.0
-
-	dayStart := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-	sunrise := dayStart.Add(time.Duration(math.Round(sunriseMin*60)) * time.Second)
-	sunset := dayStart.Add(time.Duration(math.Round(sunsetMin*60)) * time.Second)
-	return sunrise, sunset, true
+	return sunDeclinDeg, eqOfTimeMin
 }
 
 // IsDay reports whether the sun is above the horizon at timestamp t for (lat, lon).

@@ -73,3 +73,67 @@ func TestValidateRejectsBadForecastMode(t *testing.T) {
 		t.Fatal("expected error for invalid forecast_mode")
 	}
 }
+
+func TestAPIModeAndPirateWeatherKeys(t *testing.T) {
+	cfg := Default()
+	if cfg.APIMode != APIModeBoth || !cfg.OpenMeteoEnabled() || !cfg.PirateWeatherEnabled() {
+		t.Fatalf("expected default api_mode=both with both APIs enabled, got %+v", cfg)
+	}
+
+	cfg.APIMode = APIModeOpenMeteo
+	if !cfg.OpenMeteoEnabled() || cfg.PirateWeatherEnabled() {
+		t.Fatalf("expected only Open-Meteo enabled for api_mode=openmeteo")
+	}
+
+	cfg.APIMode = APIModePirateWeather
+	if cfg.OpenMeteoEnabled() || !cfg.PirateWeatherEnabled() {
+		t.Fatalf("expected only Pirate Weather enabled for api_mode=pirateweather")
+	}
+
+	cfg.APIMode = "unknown"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected error for invalid api_mode")
+	}
+
+	// Empty key config: reject empty, accept any non-empty key.
+	cfg = Default()
+	if len(cfg.PirateWeatherAPIKeys()) != 0 {
+		t.Fatalf("expected 0 keys by default, got %v", cfg.PirateWeatherAPIKeys())
+	}
+	if cfg.ValidatePirateWeatherKey("") {
+		t.Fatal("expected empty key to be rejected")
+	}
+	if cfg.ValidatePirateWeatherKey("   ") {
+		t.Fatal("expected whitespace-only key to be rejected")
+	}
+	if !cfg.ValidatePirateWeatherKey("any-local-key") {
+		t.Fatal("expected any non-empty key to be accepted when no keys configured")
+	}
+
+	// Comma-separated configured keys.
+	cfg.PirateWeatherAPIKey = " key1 , , key2,key3 "
+	keys := cfg.PirateWeatherAPIKeys()
+	if len(keys) != 3 || keys[0] != "key1" || keys[1] != "key2" || keys[2] != "key3" {
+		t.Fatalf("unexpected parsed keys: %v", keys)
+	}
+	if !cfg.ValidatePirateWeatherKey("key1") || !cfg.ValidatePirateWeatherKey("key2") || !cfg.ValidatePirateWeatherKey("key3") {
+		t.Fatal("expected configured keys to validate")
+	}
+	if cfg.ValidatePirateWeatherKey("wrong") || cfg.ValidatePirateWeatherKey("") {
+		t.Fatal("expected unconfigured or empty key to fail validation")
+	}
+
+	// Env override check.
+	t.Setenv("API_MODE", "pirateweather")
+	t.Setenv("PIRATEWEATHER_API_KEY", "alpha,beta")
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if loaded.APIMode != APIModePirateWeather || !loaded.PirateWeatherEnabled() || loaded.OpenMeteoEnabled() {
+		t.Fatalf("unexpected api_mode after env override: %s", loaded.APIMode)
+	}
+	if !loaded.ValidatePirateWeatherKey("beta") || loaded.ValidatePirateWeatherKey("gamma") {
+		t.Fatalf("unexpected key validation after env override: %v", loaded.PirateWeatherAPIKeys())
+	}
+}

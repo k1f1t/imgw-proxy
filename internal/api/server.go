@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"math"
@@ -14,8 +13,10 @@ import (
 	"imgw-openmeteo-proxy/internal/config"
 	"imgw-openmeteo-proxy/internal/geo"
 	"imgw-openmeteo-proxy/internal/openmeteo"
+	"imgw-openmeteo-proxy/internal/pirateweather"
 	"imgw-openmeteo-proxy/internal/scheduler"
 	"imgw-openmeteo-proxy/internal/store"
+	"imgw-openmeteo-proxy/internal/weather"
 )
 
 var (
@@ -26,28 +27,30 @@ var (
 
 const (
 	// AttributionSourcePL is the mandatory IMGW-PIB data source attribution (§ 5 ust. 3 Regulaminu).
-	AttributionSourcePL = "Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy"
+	AttributionSourcePL = weather.AttributionSourcePL
 	// AttributionProcessedPL is the mandatory IMGW-PIB processed data notice (§ 5 ust. 4 Regulaminu).
-	AttributionProcessedPL = "Dane Instytutu Meteorologii i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone"
+	AttributionProcessedPL = weather.AttributionProcessedPL
 )
 
-// Server wires all HTTP endpoints and middleware.
+// Server wires all HTTP endpoints.
 type Server struct {
-	cfg      config.Config
-	store    *store.Store
-	sched    *scheduler.Scheduler
-	om       *openmeteo.Handler
-	mux      *http.ServeMux
-	nowFunc  func() time.Time
+	cfg     config.Config
+	store   *store.Store
+	sched   *scheduler.Scheduler
+	om      *openmeteo.Handler
+	pw      *pirateweather.Handler
+	mux     *http.ServeMux
+	nowFunc func() time.Time
 }
 
 // NewServer creates a configured HTTP handler tree.
-func NewServer(cfg config.Config, st *store.Store, sched *scheduler.Scheduler, provider openmeteo.ForecastProvider) *Server {
+func NewServer(cfg config.Config, st *store.Store, sched *scheduler.Scheduler, provider weather.ForecastProvider) *Server {
 	s := &Server{
 		cfg:     cfg,
 		store:   st,
 		sched:   sched,
 		om:      openmeteo.NewHandler(st, provider),
+		pw:      pirateweather.NewHandler(cfg, st, provider),
 		mux:     http.NewServeMux(),
 		nowFunc: func() time.Time { return time.Now().UTC() },
 	}
@@ -57,49 +60,22 @@ func NewServer(cfg config.Config, st *store.Store, sched *scheduler.Scheduler, p
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
-	s.mux.Handle("GET /v1/forecast", s.withAuth(s.om))
-	s.mux.Handle("GET /v1/hydro", s.withAuth(http.HandlerFunc(s.handleHydro)))
-	s.mux.Handle("GET /v1/warnings", s.withAuth(http.HandlerFunc(s.handleWarnings)))
-	s.mux.Handle("GET /v1/stations", s.withAuth(http.HandlerFunc(s.handleStations)))
-	s.mux.Handle("GET /v1/attribution", s.withAuth(http.HandlerFunc(s.handleAttribution)))
+	if s.cfg.OpenMeteoEnabled() {
+		s.mux.Handle("GET /v1/forecast", s.om)
+	}
+	if s.cfg.PirateWeatherEnabled() {
+		s.mux.Handle("GET /forecast/{apikey}/{location}", s.pw)
+		s.mux.Handle("GET /forecast/{apikey}/{location}/{$}", s.pw)
+	}
+	s.mux.HandleFunc("GET /v1/hydro", s.handleHydro)
+	s.mux.HandleFunc("GET /v1/warnings", s.handleWarnings)
+	s.mux.HandleFunc("GET /v1/stations", s.handleStations)
+	s.mux.HandleFunc("GET /v1/attribution", s.handleAttribution)
 }
 
 // ServeHTTP dispatches HTTP requests.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
-}
-
-func (s *Server) withAuth(next http.Handler) http.Handler {
-	if s.cfg.APIKey == "" {
-		return next
-	}
-	expected := []byte(s.cfg.APIKey)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := extractAPIKey(r)
-		if len(token) == 0 || subtle.ConstantTimeCompare([]byte(token), expected) != 1 {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error":  true,
-				"reason": "unauthorized: valid API key required",
-			})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func extractAPIKey(r *http.Request) string {
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-			return strings.TrimSpace(auth[7:])
-		}
-	}
-	if key := strings.TrimSpace(r.Header.Get("X-API-Key")); key != "" {
-		return key
-	}
-	if key := strings.TrimSpace(r.URL.Query().Get("apikey")); key != "" {
-		return key
-	}
-	return ""
 }
 
 func (s *Server) handleAttribution(w http.ResponseWriter, r *http.Request) {
@@ -133,14 +109,17 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		targetCount = len(s.sched.Targets())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":           "ok",
-		"forecast_mode":    s.cfg.ForecastMode,
-		"forecast_targets": targetCount,
-		"auth_enabled":     s.cfg.APIKey != "",
-		"cache_counts":     stats,
-		"sync_status":      statuses,
-		"attribution":      AttributionSourcePL,
-		"processed_notice": AttributionProcessedPL,
+		"status":                        "ok",
+		"api_mode":                      s.cfg.APIMode,
+		"openmeteo_enabled":             s.cfg.OpenMeteoEnabled(),
+		"pirateweather_enabled":         s.cfg.PirateWeatherEnabled(),
+		"pirateweather_auth_configured": len(s.cfg.PirateWeatherAPIKeys()) > 0,
+		"forecast_mode":                 s.cfg.ForecastMode,
+		"forecast_targets":              targetCount,
+		"cache_counts":                  stats,
+		"sync_status":                   statuses,
+		"attribution":                   AttributionSourcePL,
+		"processed_notice":              AttributionProcessedPL,
 	})
 }
 
@@ -327,12 +306,12 @@ func (s *Server) handleWarnings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if wItem.Type == "meteo" && teryt != "" {
-			if !matchesTERYT(wItem.TERYTs, teryt) {
+			if !weather.MatchesTERYT(wItem.TERYTs, teryt) {
 				continue
 			}
 		}
 		if wItem.Type == "hydro" && voiv != "" {
-			if !matchesVoivodeship(wItem.Areas, voiv) {
+			if !weather.MatchesVoivodeship(wItem.Areas, voiv) {
 				continue
 			}
 		}
@@ -443,24 +422,6 @@ func parseCoordPair(latRaw, lonRaw string) (float64, float64, bool, error) {
 		return 0, 0, false, errCoordsOutOfRange
 	}
 	return lat, lon, true, nil
-}
-
-func matchesTERYT(teryts []string, target string) bool {
-	for _, t := range teryts {
-		if t == target || (len(target) == 2 && strings.HasPrefix(t, target)) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesVoivodeship(areas []store.HydroArea, voiv string) bool {
-	for _, a := range areas {
-		if strings.EqualFold(strings.TrimSpace(a.Voivodeship), voiv) {
-			return true
-		}
-	}
-	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

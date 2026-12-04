@@ -4,7 +4,12 @@
 
 listen_addr: "127.0.0.1:8080"
 db_path: "./data/imgw.db"
-api_key: "" # Optional; when set, /v1/* requires Authorization: Bearer <key>, X-API-Key, or ?apikey=
+# Exposed forecast API mode: "both" (default), "openmeteo", or "pirateweather"
+api_mode: "both"
+# Optional comma-separated API keys for Pirate Weather /forecast/{apikey}/{location}
+# (when empty, any non-empty key in the path or `apikey` header is accepted).
+# Open-Meteo /v1/forecast and other /v1/* endpoints never require an API key.
+pirateweather_api_key: ""
 log_level: "info"
 
 # Upstream endpoints

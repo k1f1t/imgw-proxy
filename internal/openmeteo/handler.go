@@ -13,13 +13,12 @@ import (
 
 	"imgw-openmeteo-proxy/internal/geo"
 	"imgw-openmeteo-proxy/internal/store"
+	"imgw-openmeteo-proxy/internal/weather"
 )
 
 // ForecastProvider resolves a forecast bundle for a coordinate pair (serving from SQLite
 // or optionally fetching on-demand according to ForecastMode).
-type ForecastProvider interface {
-	GetForecastForCoords(ctx context.Context, lat, lon float64) (*store.CachedForecast, error)
-}
+type ForecastProvider = weather.ForecastProvider
 
 // Handler serves Open-Meteo compatible GET /v1/forecast requests.
 type Handler struct {
@@ -223,8 +222,8 @@ func (h *Handler) buildSingle(
 	wantLegacyCurrent bool,
 	synopStations, meteoStations []store.Station,
 ) (forecastResponse, error) {
-	nearestSynop, synopDist := findNearestStation(reqLat, reqLon, synopStations)
-	nearestMeteo, meteoDist := findNearestStation(reqLat, reqLon, meteoStations)
+	nearestSynop, synopDist := weather.FindNearestStation(reqLat, reqLon, synopStations)
+	nearestMeteo, meteoDist := weather.FindNearestStation(reqLat, reqLon, meteoStations)
 
 	var fc *store.CachedForecast
 	if h.provider != nil && (len(hourlyVars) > 0 || len(dailyVars) > 0 || len(currentVars) > 0 || wantLegacyCurrent) {
@@ -267,7 +266,7 @@ func (h *Handler) buildSingle(
 	}
 
 	// Build unified current point (merging meteo 10-min + synop pressure/fallback + forecast cloud/icon).
-	curPoint := h.buildCurrentPoint(ctx, now, nearestSynop, nearestMeteo, fc, respLat, respLon)
+	curPoint := weather.BuildCurrentPoint(ctx, h.store, now, nearestSynop, nearestMeteo, fc)
 
 	if wantLegacyCurrent {
 		resp.CurrentWeatherUnits = map[string]string{
@@ -290,7 +289,7 @@ func (h *Handler) buildSingle(
 			WindSpeed:     units.ConvertWind(curPoint.WindSpeedMS),
 			WindDirection: roundPtr1(curPoint.WindDirDeg),
 			IsDay:         isDay,
-			WeatherCode:   resolvePointWeatherCode(curPoint),
+			WeatherCode:   weather.ResolvePointWeatherCode(curPoint),
 		}
 	}
 
@@ -316,7 +315,7 @@ func (h *Handler) buildSingle(
 	}
 
 	if len(hourlyVars) > 0 || len(dailyVars) > 0 {
-		timeline := h.buildHourlyTimeline(ctx, windowStart.UTC(), windowEnd.UTC(), nearestSynop, nearestMeteo, fc, respLat, respLon)
+		timeline := weather.BuildHourlyTimeline(ctx, h.store, windowStart.UTC(), windowEnd.UTC(), nearestSynop, nearestMeteo, fc, false)
 
 		if len(hourlyVars) > 0 {
 			hu, hv := buildHourlyObject(timeline, hourlyVars, respLat, respLon, loc, units)
@@ -331,309 +330,6 @@ func (h *Handler) buildSingle(
 	}
 
 	return resp, nil
-}
-
-func (h *Handler) buildCurrentPoint(
-	ctx context.Context,
-	now time.Time,
-	nearestSynop, nearestMeteo *store.Station,
-	fc *store.CachedForecast,
-	lat, lon float64,
-) store.ForecastPoint {
-	pt := store.ForecastPoint{Time: now.Truncate(time.Minute)}
-
-	var synopObs *store.MeteoObservation
-	if nearestSynop != nil {
-		synopObs, _ = h.store.LatestMeteoObservation(ctx, "synop", nearestSynop.ID)
-	}
-	var meteoObs *store.MeteoObservation
-	if nearestMeteo != nil {
-		meteoObs, _ = h.store.LatestMeteoObservation(ctx, "meteo", nearestMeteo.ID)
-	}
-
-	// Prefer 10-min automatic meteo station if fresh (<= 3h), then enrich from synop.
-	if meteoObs != nil && now.Sub(meteoObs.ObservedAt) <= 3*time.Hour {
-		pt.Time = meteoObs.ObservedAt
-		pt.TemperatureC = meteoObs.TemperatureC
-		pt.HumidityPct = meteoObs.HumidityPct
-		pt.WindSpeedMS = meteoObs.WindSpeedMS
-		pt.WindGustMS = meteoObs.WindGustMS
-		pt.WindDirDeg = meteoObs.WindDirDeg
-		// Sum last-hour 10-min precipitation readings from this meteo station so current.precipitation
-		// matches Open-Meteo's hourly precipitation rate rather than a single 10-min bucket.
-		recent, err := h.store.ListMeteoObservations(ctx, "meteo", nearestMeteo.ID, meteoObs.ObservedAt.Add(-50*time.Minute), meteoObs.ObservedAt)
-		if err == nil && len(recent) > 0 {
-			var sum float64
-			hasPrecip := false
-			for _, r := range recent {
-				if r.PrecipitationMM != nil {
-					sum += *r.PrecipitationMM
-					hasPrecip = true
-				}
-			}
-			if hasPrecip {
-				pt.PrecipitationMM = &sum
-			}
-		} else {
-			pt.PrecipitationMM = meteoObs.PrecipitationMM
-		}
-	}
-
-	var synopPrecipFallback *float64
-	if synopObs != nil && now.Sub(synopObs.ObservedAt) <= 6*time.Hour {
-		if pt.TemperatureC == nil {
-			pt.TemperatureC = synopObs.TemperatureC
-			pt.Time = synopObs.ObservedAt
-		}
-		if pt.HumidityPct == nil {
-			pt.HumidityPct = synopObs.HumidityPct
-		}
-		if pt.WindSpeedMS == nil {
-			pt.WindSpeedMS = synopObs.WindSpeedMS
-		}
-		if pt.WindDirDeg == nil {
-			pt.WindDirDeg = synopObs.WindDirDeg
-		}
-		if pt.PressureHPa == nil {
-			pt.PressureHPa = synopObs.PressureHPa
-		}
-		// Keep synop suma_opadu only as a last-resort fallback since IMGW synop reports
-		// cumulative precipitation since 06:00 UTC rather than a 1-hour rate.
-		synopPrecipFallback = synopObs.PrecipitationMM
-	}
-
-	// Enrich missing fields (cloud cover, weather_code, rain/snow split, apparent temp) from closest forecast hour.
-	if fc != nil && len(fc.Hourly) > 0 {
-		closest := findClosestForecastPoint(fc.Hourly, now)
-		if closest != nil {
-			if pt.TemperatureC == nil {
-				pt.TemperatureC = closest.TemperatureC
-				pt.Time = closest.Time
-			}
-			if pt.HumidityPct == nil {
-				pt.HumidityPct = closest.HumidityPct
-			}
-			if pt.WindSpeedMS == nil {
-				pt.WindSpeedMS = closest.WindSpeedMS
-			}
-			if pt.WindGustMS == nil {
-				pt.WindGustMS = closest.WindGustMS
-			}
-			if pt.WindDirDeg == nil {
-				pt.WindDirDeg = closest.WindDirDeg
-			}
-			if pt.PrecipitationMM == nil {
-				pt.PrecipitationMM = closest.PrecipitationMM
-			}
-			if pt.PressureHPa == nil {
-				pt.PressureHPa = closest.PressureHPa
-			}
-			pt.CloudCoverPct = closest.CloudCoverPct
-			pt.RainMM = closest.RainMM
-			pt.SnowfallCM = closest.SnowfallCM
-			pt.PrecipProbPct = closest.PrecipProbPct
-			pt.IconCode = closest.IconCode
-			pt.WeatherCode = closest.WeatherCode
-			if pt.ApparentTempC == nil {
-				pt.ApparentTempC = closest.ApparentTempC
-			}
-		}
-	}
-
-	if pt.PrecipitationMM == nil {
-		pt.PrecipitationMM = synopPrecipFallback
-	}
-
-	enrichDerivedPoint(&pt)
-	_ = lat
-	_ = lon
-	return pt
-}
-
-func (h *Handler) buildHourlyTimeline(
-	ctx context.Context,
-	fromUTC, toUTC time.Time,
-	nearestSynop, nearestMeteo *store.Station,
-	fc *store.CachedForecast,
-	lat, lon float64,
-) []store.ForecastPoint {
-	byHour := make(map[int64]store.ForecastPoint)
-
-	// 1. Seed with forecast points first.
-	if fc != nil {
-		for _, p := range fc.Hourly {
-			ts := p.Time.UTC().Truncate(time.Hour)
-			if ts.Before(fromUTC) || ts.After(toUTC) {
-				continue
-			}
-			p.Time = ts
-			byHour[ts.Unix()] = p
-		}
-	}
-
-	// 2. Overlay observed synop history for past hours (authoritative measurements).
-	// Note: IMGW /synop suma_opadu is cumulative since 06:00 UTC, so derive hourly delta
-	// between consecutive hours when available instead of overwriting hourly slots with a multi-hour sum.
-	if nearestSynop != nil {
-		synopHist, err := h.store.ListMeteoObservations(ctx, "synop", nearestSynop.ID, fromUTC.Add(-time.Hour), toUTC)
-		if err == nil {
-			var prev *store.MeteoObservation
-			for i := range synopHist {
-				o := synopHist[i]
-				ts := o.ObservedAt.UTC().Truncate(time.Hour)
-				if !ts.Before(fromUTC) && !ts.After(toUTC) {
-					pt := byHour[ts.Unix()]
-					pt.Time = ts
-					if o.TemperatureC != nil {
-						pt.TemperatureC = o.TemperatureC
-					}
-					if o.HumidityPct != nil {
-						pt.HumidityPct = o.HumidityPct
-					}
-					if o.WindSpeedMS != nil {
-						pt.WindSpeedMS = o.WindSpeedMS
-					}
-					if o.WindDirDeg != nil {
-						pt.WindDirDeg = o.WindDirDeg
-					}
-					if o.PressureHPa != nil {
-						pt.PressureHPa = o.PressureHPa
-					}
-					if o.PrecipitationMM != nil {
-						if prev != nil && prev.PrecipitationMM != nil &&
-							ts.Sub(prev.ObservedAt.UTC().Truncate(time.Hour)) == time.Hour &&
-							ts.Hour() != 6 && *o.PrecipitationMM >= *prev.PrecipitationMM {
-							delta := *o.PrecipitationMM - *prev.PrecipitationMM
-							pt.PrecipitationMM = &delta
-						} else if pt.PrecipitationMM == nil && ts.Hour() == 6 {
-							// 06:00 UTC starts a fresh accumulation window.
-							v := *o.PrecipitationMM
-							pt.PrecipitationMM = &v
-						}
-					}
-					byHour[ts.Unix()] = pt
-				}
-				cur := o
-				prev = &cur
-			}
-		}
-	}
-
-	// 3. Overlay meteo automatic station 10-minute observations:
-	// sum opad_10min across all intervals in the hour for accurate hourly precipitation,
-	// take max wind gust, and fill missing temp/humidity/wind fields.
-	if nearestMeteo != nil {
-		meteoHist, err := h.store.ListMeteoObservations(ctx, "meteo", nearestMeteo.ID, fromUTC, toUTC.Add(59*time.Minute))
-		if err == nil {
-			precipSum := make(map[int64]float64)
-			hasPrecip := make(map[int64]bool)
-			for _, o := range meteoHist {
-				ts := o.ObservedAt.UTC().Truncate(time.Hour)
-				if ts.Before(fromUTC) || ts.After(toUTC) {
-					continue
-				}
-				hk := ts.Unix()
-				pt := byHour[hk]
-				pt.Time = ts
-				if pt.TemperatureC == nil && o.TemperatureC != nil {
-					pt.TemperatureC = o.TemperatureC
-				}
-				if pt.HumidityPct == nil && o.HumidityPct != nil {
-					pt.HumidityPct = o.HumidityPct
-				}
-				if pt.WindSpeedMS == nil && o.WindSpeedMS != nil {
-					pt.WindSpeedMS = o.WindSpeedMS
-				}
-				if o.WindGustMS != nil {
-					if pt.WindGustMS == nil || *o.WindGustMS > *pt.WindGustMS {
-						v := *o.WindGustMS
-						pt.WindGustMS = &v
-					}
-				}
-				if pt.WindDirDeg == nil && o.WindDirDeg != nil {
-					pt.WindDirDeg = o.WindDirDeg
-				}
-				if o.PrecipitationMM != nil {
-					precipSum[hk] += *o.PrecipitationMM
-					hasPrecip[hk] = true
-				}
-				byHour[hk] = pt
-			}
-			for hk, sum := range precipSum {
-				if hasPrecip[hk] {
-					pt := byHour[hk]
-					v := sum
-					pt.PrecipitationMM = &v
-					byHour[hk] = pt
-				}
-			}
-		}
-	}
-
-	// Emit full contiguous requested [fromUTC, toUTC] hourly grid (matching Open-Meteo contract;
-	// hours without observations or forecasts are emitted with null variable values).
-	start := fromUTC.UTC().Truncate(time.Hour)
-	end := toUTC.UTC().Truncate(time.Hour)
-	if end.Before(start) {
-		return nil
-	}
-
-	out := make([]store.ForecastPoint, 0, int(end.Sub(start)/time.Hour)+1)
-	for cur := start; !cur.After(end); cur = cur.Add(time.Hour) {
-		pt, ok := byHour[cur.Unix()]
-		if !ok {
-			pt = store.ForecastPoint{Time: cur}
-		}
-		enrichDerivedPoint(&pt)
-		out = append(out, pt)
-	}
-	_ = lat
-	_ = lon
-	return out
-}
-
-func enrichDerivedPoint(pt *store.ForecastPoint) {
-	if pt.ApparentTempC == nil && pt.TemperatureC != nil {
-		rh := 65.0
-		if pt.HumidityPct != nil {
-			rh = *pt.HumidityPct
-		}
-		ws := 0.0
-		if pt.WindSpeedMS != nil {
-			ws = *pt.WindSpeedMS
-		}
-		at := geo.ApparentTemperatureC(*pt.TemperatureC, rh, ws)
-		pt.ApparentTempC = &at
-	}
-	if pt.RainMM == nil && pt.SnowfallCM == nil && pt.PrecipitationMM != nil {
-		p := *pt.PrecipitationMM
-		if pt.TemperatureC != nil && *pt.TemperatureC <= 0.5 {
-			zero := 0.0
-			snow := p * 0.7 // ~7mm snow depth per 1mm liquid water equivalent
-			pt.RainMM = &zero
-			pt.SnowfallCM = &snow
-		} else {
-			rain := p
-			zero := 0.0
-			pt.RainMM = &rain
-			pt.SnowfallCM = &zero
-		}
-	}
-	if pt.WeatherCode == nil {
-		if code, ok := WeatherCodeFromIMGWIcon(pt.IconCode); ok {
-			pt.WeatherCode = &code
-		} else if pt.TemperatureC != nil || pt.PrecipitationMM != nil || pt.CloudCoverPct != nil {
-			code := SynthesizeWeatherCode(pt.TemperatureC, pt.PrecipitationMM, pt.RainMM, pt.SnowfallCM, pt.CloudCoverPct, pt.HumidityPct)
-			pt.WeatherCode = &code
-		}
-	}
-}
-
-func resolvePointWeatherCode(pt store.ForecastPoint) int {
-	if pt.WeatherCode != nil {
-		return *pt.WeatherCode
-	}
-	return SynthesizeWeatherCode(pt.TemperatureC, pt.PrecipitationMM, pt.RainMM, pt.SnowfallCM, pt.CloudCoverPct, pt.HumidityPct)
 }
 
 func buildCurrentObject(
@@ -765,7 +461,7 @@ func extractPointValue(pt store.ForecastPoint, name string, lat, lon float64, un
 		return roundPtrInt(pt.HumidityPct)
 	case "dew_point_2m":
 		if pt.TemperatureC != nil && pt.HumidityPct != nil {
-			dp := dewPointC(*pt.TemperatureC, *pt.HumidityPct)
+			dp := geo.DewPointC(*pt.TemperatureC, *pt.HumidityPct)
 			return units.ConvertTemp(&dp)
 		}
 		return nil
@@ -960,50 +656,6 @@ func resolveTimezone(tzParam string) (*time.Location, string, error) {
 	return loc, tz, nil
 }
 
-func findNearestStation(lat, lon float64, stations []store.Station) (*store.Station, float64) {
-	if len(stations) == 0 {
-		return nil, math.MaxFloat64
-	}
-	bestIdx := 0
-	bestDist := geo.HaversineKm(lat, lon, stations[0].Lat, stations[0].Lon)
-	for i := 1; i < len(stations); i++ {
-		d := geo.HaversineKm(lat, lon, stations[i].Lat, stations[i].Lon)
-		if d < bestDist {
-			bestDist = d
-			bestIdx = i
-		}
-	}
-	st := stations[bestIdx]
-	return &st, bestDist
-}
-
-func findClosestForecastPoint(pts []store.ForecastPoint, target time.Time) *store.ForecastPoint {
-	if len(pts) == 0 {
-		return nil
-	}
-	bestIdx := 0
-	bestDiff := absDuration(pts[0].Time.Sub(target))
-	for i := 1; i < len(pts); i++ {
-		d := absDuration(pts[i].Time.Sub(target))
-		if d < bestDiff {
-			bestDiff = d
-			bestIdx = i
-		}
-	}
-	if bestDiff > 6*time.Hour {
-		return nil
-	}
-	pt := pts[bestIdx]
-	return &pt
-}
-
-func absDuration(d time.Duration) time.Duration {
-	if d < 0 {
-		return -d
-	}
-	return d
-}
-
 func parseFloatList(raw string) ([]float64, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -1088,38 +740,11 @@ func sumFloatPtr(pts []store.ForecastPoint, fn func(store.ForecastPoint) *float6
 }
 
 func dominantWindDir(pts []store.ForecastPoint) any {
-	var sumSin, sumCos float64
-	count := 0
-	for _, p := range pts {
-		if p.WindDirDeg == nil {
-			continue
-		}
-		weight := 1.0
-		if p.WindSpeedMS != nil && *p.WindSpeedMS > 0 {
-			weight = *p.WindSpeedMS
-		}
-		rad := *p.WindDirDeg * math.Pi / 180.0
-		sumSin += math.Sin(rad) * weight
-		sumCos += math.Cos(rad) * weight
-		count++
-	}
-	if count == 0 {
+	d := weather.DominantWindDir(pts)
+	if d == nil {
 		return nil
 	}
-	deg := math.Atan2(sumSin, sumCos) * 180.0 / math.Pi
-	if deg < 0 {
-		deg += 360.0
-	}
-	return int(math.Round(deg)) % 360
-}
-
-func dewPointC(tempC, rh float64) float64 {
-	if rh <= 0 {
-		rh = 1
-	}
-	const a, b = 17.27, 237.7
-	gamma := (a*tempC)/(b+tempC) + math.Log(rh/100.0)
-	return (b * gamma) / (a - gamma)
+	return int(*d) % 360
 }
 
 func roundPtr1(v *float64) *float64 {

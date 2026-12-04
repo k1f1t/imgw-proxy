@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"os"
 	"strconv"
@@ -13,6 +14,10 @@ import (
 const (
 	ForecastModeAll      = "all"
 	ForecastModeSelected = "selected"
+
+	APIModeBoth          = "both"
+	APIModeOpenMeteo     = "openmeteo"
+	APIModePirateWeather = "pirateweather"
 )
 
 // LocationConfig represents a configured forecast location (either by station ID or lat/lon).
@@ -23,12 +28,13 @@ type LocationConfig struct {
 	Lon       float64 `yaml:"lon" json:"lon"`
 }
 
-// Config holds all runtime settings for the IMGW Open-Meteo proxy.
+// Config holds all runtime settings for the IMGW Open-Meteo / Pirate Weather proxy.
 type Config struct {
-	ListenAddr string `yaml:"listen_addr"`
-	DBPath     string `yaml:"db_path"`
-	APIKey     string `yaml:"api_key"`
-	LogLevel   string `yaml:"log_level"`
+	ListenAddr          string `yaml:"listen_addr"`
+	DBPath              string `yaml:"db_path"`
+	APIMode             string `yaml:"api_mode"`
+	PirateWeatherAPIKey string `yaml:"pirateweather_api_key"`
+	LogLevel            string `yaml:"log_level"`
 
 	DanepubliczneBaseURL string        `yaml:"danepubliczne_base_url"`
 	MeteoForecastBaseURL string        `yaml:"meteo_forecast_base_url"`
@@ -57,7 +63,8 @@ func Default() Config {
 	return Config{
 		ListenAddr:           "127.0.0.1:8080",
 		DBPath:               "./data/imgw.db",
-		APIKey:               "",
+		APIMode:              APIModeBoth,
+		PirateWeatherAPIKey:  "",
 		LogLevel:             "info",
 		DanepubliczneBaseURL: "https://danepubliczne.imgw.pl/api/data",
 		MeteoForecastBaseURL: "https://meteo.imgw.pl",
@@ -75,6 +82,52 @@ func Default() Config {
 		ForecastRequestDelay: 750 * time.Millisecond,
 		RetentionDays:        90,
 	}
+}
+
+// OpenMeteoEnabled reports whether Open-Meteo /v1/forecast is enabled by APIMode.
+func (c Config) OpenMeteoEnabled() bool {
+	return c.APIMode == APIModeBoth || c.APIMode == APIModeOpenMeteo
+}
+
+// PirateWeatherEnabled reports whether Pirate Weather /forecast/{apikey}/{location} is enabled by APIMode.
+func (c Config) PirateWeatherEnabled() bool {
+	return c.APIMode == APIModeBoth || c.APIMode == APIModePirateWeather
+}
+
+// PirateWeatherAPIKeys returns the list of configured non-empty Pirate Weather API keys.
+func (c Config) PirateWeatherAPIKeys() []string {
+	if strings.TrimSpace(c.PirateWeatherAPIKey) == "" {
+		return nil
+	}
+	parts := strings.Split(c.PirateWeatherAPIKey, ",")
+	keys := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if k := strings.TrimSpace(p); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// ValidatePirateWeatherKey validates a presented Pirate Weather API key.
+// It rejects empty keys. If no keys are configured, any non-empty key is accepted.
+// If keys are configured, it checks constant-time equality against each configured key.
+func (c Config) ValidatePirateWeatherKey(key string) bool {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return false
+	}
+	keys := c.PirateWeatherAPIKeys()
+	if len(keys) == 0 {
+		return true
+	}
+	kb := []byte(trimmed)
+	for _, k := range keys {
+		if subtle.ConstantTimeCompare(kb, []byte(k)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // AllowOnDemandForecasts reports whether arbitrary coordinates may trigger an on-demand
@@ -103,6 +156,8 @@ func Load() (Config, error) {
 	if err := applyEnv(&cfg); err != nil {
 		return cfg, err
 	}
+	cfg.APIMode = strings.ToLower(strings.TrimSpace(cfg.APIMode))
+	cfg.ForecastMode = strings.ToLower(strings.TrimSpace(cfg.ForecastMode))
 	if err := cfg.Validate(); err != nil {
 		return cfg, err
 	}
@@ -116,8 +171,11 @@ func applyEnv(cfg *Config) error {
 	if v, ok := os.LookupEnv("DB_PATH"); ok && strings.TrimSpace(v) != "" {
 		cfg.DBPath = strings.TrimSpace(v)
 	}
-	if v, ok := os.LookupEnv("API_KEY"); ok {
-		cfg.APIKey = strings.TrimSpace(v)
+	if v, ok := os.LookupEnv("API_MODE"); ok && strings.TrimSpace(v) != "" {
+		cfg.APIMode = strings.ToLower(strings.TrimSpace(v))
+	}
+	if v, ok := os.LookupEnv("PIRATEWEATHER_API_KEY"); ok {
+		cfg.PirateWeatherAPIKey = strings.TrimSpace(v)
 	}
 	if v, ok := os.LookupEnv("LOG_LEVEL"); ok && strings.TrimSpace(v) != "" {
 		cfg.LogLevel = strings.ToLower(strings.TrimSpace(v))
@@ -237,6 +295,9 @@ func ParseLocationsEnv(raw string) ([]LocationConfig, error) {
 
 // Validate ensures all configuration values are coherent and safe.
 func (c Config) Validate() error {
+	if c.APIMode != APIModeBoth && c.APIMode != APIModeOpenMeteo && c.APIMode != APIModePirateWeather {
+		return fmt.Errorf("api_mode must be %q, %q, or %q, got %q", APIModeBoth, APIModeOpenMeteo, APIModePirateWeather, c.APIMode)
+	}
 	if c.ForecastMode != ForecastModeAll && c.ForecastMode != ForecastModeSelected {
 		return fmt.Errorf("forecast_mode must be %q or %q, got %q", ForecastModeAll, ForecastModeSelected, c.ForecastMode)
 	}
